@@ -1,14 +1,15 @@
 # Balance Service
 
-Микросервис для управления балансами пользователей с поддержкой транзакций.
+Сервис для управления балансами пользователей с поддержкой транзакций.
 
 ## Стек технологий
 
-- **NestJS** - Node.js framework
+- **NestJS** - фреймворк
 - **TypeScript** - типизация
-- **TypeORM** - ORM для работы с БД
+- **TypeORM** - ORM + миграции
 - **PostgreSQL** - база данных
-- **Docker** - для запуска PostgreSQL
+- **Swagger** - документация API
+- **Docker** - для PostgreSQL
 
 ## Быстрый старт
 
@@ -17,7 +18,6 @@
 npm install
 
 # Создать .env файл
-cat > .env << EOF
 POSTGRES_HOST=localhost
 POSTGRES_PORT=5432
 POSTGRES_USER=postgres
@@ -37,7 +37,8 @@ npm run migration:run
 npm run start:dev
 ```
 
-Сервер доступен на `http://localhost:8080`
+- **Сервер:** `http://localhost:8080`
+- **Swagger:** `http://localhost:8080/api`
 
 ## API
 
@@ -82,7 +83,7 @@ curl -X POST http://localhost:8080/balance/debit/1 \
 ```json
 {
   "statusCode": 400,
-  "message": "Insufficient funds",
+  "message": "Недостаточно средств",
   "error": "Bad Request"
 }
 ```
@@ -139,51 +140,32 @@ curl http://localhost:8080/transactions/1
 ## Ключевые особенности
 
 ### ✅ Транзакционная целостность
-Все операции (обновление баланса + запись истории) выполняются в одной database transaction:
+Все операции выполняются в одной database transaction - либо все, либо ничего:
 ```typescript
 await this.dataSource.transaction(async (manager) => {
-  // 1. Чтение пользователя с блокировкой
+  // 1. Чтение с блокировкой (SELECT FOR UPDATE)
   // 2. Проверка баланса
   // 3. Обновление баланса
-  // 4. Запись транзакции
+  // 4. Запись в историю
 });
 ```
 
 ### ✅ Защита от Race Conditions
-Используется `SELECT FOR UPDATE` (pessimistic locking):
-```typescript
-const user = await manager
-  .getRepository(User)
-  .createQueryBuilder('user')
-  .where('user.id = :id', { id: userId })
-  .setLock('pessimistic_write') // блокирует строку
-  .getOne();
-```
-
-Это предотвращает двойное списание при конкурентных запросах.
+Используется `SELECT FOR UPDATE` - блокирует строку до конца транзакции. Предотвращает двойное списание при конкурентных запросах.
 
 ### ✅ Валидация
 - `class-validator` для DTO
 - `ParseIntPipe` для параметров URL
 - Проверка достаточности средств
 
+### ✅ Swagger документация
+Интерактивная документация API доступна по адресу `/api`
+
 ### ✅ Обработка ошибок
-- `400 Bad Request` - недостаточно средств или невалидные данные
-- `404 Not Found` - пользователь не найден
+- `400` - недостаточно средств или невалидные данные
+- `404` - пользователь не найден
 
 ## Тестирование
-
-### Проверка в базе данных
-```bash
-# Подключиться к PostgreSQL
-docker exec -it balance_postgres psql -U postgres -d balance_db
-
-# Проверить баланс
-SELECT * FROM users WHERE id = 1;
-
-# Проверить историю транзакций
-SELECT * FROM transactions WHERE "userId" = 1 ORDER BY ts DESC;
-```
 
 ### Тест конкурентных запросов
 ```bash
@@ -218,28 +200,21 @@ npm run format          # форматирование
 ```
 src/
 ├── balance/
-│   ├── balance.controller.ts   # Endpoints: баланс, списание
-│   ├── balance.service.ts      # Бизнес-логика с транзакциями
+│   ├── balance.controller.ts      # API: баланс, списание
+│   ├── balance.service.ts         # Логика с транзакциями
 │   ├── balance.module.ts
-│   └── dto/
-│       └── debit.dto.ts        # Валидация запроса
+│   └── dto/                       # DTO для запросов/ответов
 ├── transaction/
-│   ├── transaction.controller.ts  # Endpoint: история транзакций
-│   ├── transaction.service.ts     # Логика работы с транзакциями
+│   ├── transaction.controller.ts # API: история
+│   ├── transaction.service.ts
 │   ├── transaction.module.ts
+│   ├── dto/                       # DTO для ответов
 │   └── entity/
-│       └── transaction.entity.ts  # Модель транзакции
+│       └── transaction.entity.ts # Модель транзакции
 ├── user/
-│   ├── user.module.ts
 │   └── entity/
-│       └── user.entity.ts      # Модель пользователя
-├── migrations/
-│   ├── 1761560057171-Init.ts      # Создание таблиц
-│   └── 1761571234567-SeedUsers.ts # Тестовые данные
-├── app.module.ts
-└── main.ts
+│       └── user.entity.ts        # Модель пользователя
+├── migrations/                    # Миграции БД
+├── app.module.ts                  # Главный модуль
+└── main.ts                        # Точка входа + Swagger
 ```
-
-## Лицензия
-
-MIT
